@@ -1,0 +1,46 @@
+---
+title: Diagrama de Solucion - Reenvio de Poliza SOAT (SCRUM-1 Backend + SCRUM-2 Frontend)
+---
+flowchart LR
+    Asesor["👤 Asesor de Seguros"]
+
+    subgraph GCP["☁️ Google Cloud Platform"]
+        direction LR
+
+        subgraph FE_CR["Cloud Run"]
+            FE["<b>SOAT Reenvio Frontend</b><br/>Nuxt 3 / Vue"]
+        end
+
+        APIGW{{"<b>API Gateway</b><br/>Google Cloud API Gateway<br/>(Autenticación / Autorización)"}}
+
+        subgraph BE_CR["Cloud Run [NUEVO]"]
+            BE["<b>SOAT Reenvio Backend</b><br/>Node.js / Hapi<br/>POST /v1/policy/resend"]
+        end
+
+        subgraph POLICY_CR["Cloud Run [Existente]"]
+            POLICY["<b>api-soat-policy</b><br/>GET /v1/policy/last-policy-by-plate/{plate}<br/>GET /v1/policy/list/by-sale-id/{saleId}"]
+        end
+
+        subgraph SOATBE_CR["Cloud Run [Existente]"]
+            SOATBE["<b>soat-backend</b><br/>GET /aut01b/v1/quote/validate-plate<br/>GET /aut01b/v1/public/certificate/{plate}"]
+        end
+
+        subgraph NOTIFY_CR["Cloud Run [Existente]"]
+            NOTIFY["<b>Notify API</b><br/>POST /v1/notify/email<br/>(Encola correo con adjunto PDF)"]
+        end
+
+        CLOUDSQL[("Cloud SQL<br/>PostgreSQL<br/>SOAT DB")]
+        GCS["📦 GCS Bucket<br/>soat-documents<br/>(PDFs Polizas)"]
+    end
+
+    EMAIL["<b>Proveedor Email</b><br/>SendGrid / Brevo"]
+
+    Asesor       -->|"HTTPS"| FE
+    FE           -->|"REST / HTTPS"| APIGW
+    APIGW        -->|"POST /v1/policy/resend"| BE
+    BE           -->|"1. GET last-policy-by-plate"| POLICY
+    BE           -->|"2. GET validate-plate + certificate"| SOATBE
+    POLICY       -->|"SQL Query"| CLOUDSQL
+    SOATBE       -->|"Lee PDF"| GCS
+    BE           -->|"3. POST /v1/notify/email\n(subject, htmlContent, attachment PDF)"| NOTIFY
+    NOTIFY       -.->|"Despacho"| EMAIL

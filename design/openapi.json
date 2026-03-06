@@ -1,0 +1,302 @@
+{
+  "openapi": "3.0.3",
+  "info": {
+    "title": "SOAT Reenvío Backend API",
+    "description": "API para el reenvío de póliza SOAT por número de placa vehicular. Permite al asesor de seguros reenviar la última póliza SOAT vigente de un vehículo a un correo electrónico indicado, incluyendo el PDF adjunto del certificado.\n\n**Servicio:** `soat-resend-backend`  \n**Stack:** Node.js / Hapi  \n**Infraestructura:** Cloud Run – Google Cloud Platform  \n**Autenticación:** Bearer Token via Google Cloud API Gateway",
+    "version": "1.0.0",
+    "contact": {
+      "name": "Equipo de Desarrollo Interseguro",
+      "email": "desarrollo@interseguro.com.pe"
+    }
+  },
+  "servers": [
+    {
+      "url": "https://api-gateway.interseguro.com.pe/soat-resend",
+      "description": "Producción (via API Gateway)"
+    },
+    {
+      "url": "http://localhost:3000",
+      "description": "Local development"
+    }
+  ],
+  "security": [
+    {
+      "BearerAuth": []
+    }
+  ],
+  "tags": [
+    {
+      "name": "policy",
+      "description": "Operaciones sobre pólizas SOAT"
+    }
+  ],
+  "paths": {
+    "/v1/policy/resend": {
+      "post": {
+        "tags": ["policy"],
+        "summary": "Reenviar póliza SOAT por placa",
+        "description": "Consulta la última póliza SOAT vigente asociada a la placa vehicular indicada, recupera los datos del cliente titular y el PDF del certificado SOAT, y envía un correo electrónico al destinatario indicado con los datos de la póliza y el PDF como adjunto.\n\n**Flujo interno:**\n1. Consulta la última póliza por placa en `api-soat-policy`\n2. Obtiene datos del cliente titular en `soat-backend`\n3. Recupera el PDF del certificado en `soat-backend`\n4. Envía el correo a través de `Notify API` (`POST /v1/notify/email`) con el PDF adjunto en formato `SOAT_[PLACA]_[NUM_POLIZA].pdf`",
+        "operationId": "resendPolicy",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ResendPolicyRequest"
+              },
+              "examples": {
+                "ejemplo_basico": {
+                  "summary": "Reenvío básico con email del cliente",
+                  "value": {
+                    "plate": "ABC-123",
+                    "recipientEmail": "cliente@correo.com"
+                  }
+                },
+                "ejemplo_con_email_alternativo": {
+                  "summary": "Reenvío a un correo alternativo",
+                  "value": {
+                    "plate": "XYZ-789",
+                    "recipientEmail": "asesor@interseguro.com.pe"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Póliza reenviada exitosamente. El correo fue encolado para envío.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ResendPolicyResponse"
+                },
+                "example": {
+                  "success": true,
+                  "message": "La póliza SOAT fue reenviada exitosamente al correo indicado.",
+                  "data": {
+                    "plate": "ABC-123",
+                    "policyNumber": "SOAT-2024-00123456",
+                    "recipientEmail": "cliente@correo.com",
+                    "attachmentName": "SOAT_ABC-123_SOAT-2024-00123456.pdf"
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Solicitud inválida. El formato de la placa o el correo no es correcto.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                },
+                "example": {
+                  "success": false,
+                  "error": {
+                    "code": "VALIDATION_ERROR",
+                    "message": "El campo 'plate' es requerido y debe tener un formato válido (ej: ABC-123)."
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No autorizado. El token Bearer es inválido o ha expirado.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                },
+                "example": {
+                  "success": false,
+                  "error": {
+                    "code": "UNAUTHORIZED",
+                    "message": "Token de autenticación inválido o expirado."
+                  }
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No se encontró una póliza SOAT vigente para la placa indicada.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                },
+                "examples": {
+                  "placa_no_encontrada": {
+                    "summary": "Placa no registrada en el sistema",
+                    "value": {
+                      "success": false,
+                      "error": {
+                        "code": "PLATE_NOT_FOUND",
+                        "message": "No se encontró la placa 'ABC-123' en el sistema."
+                      }
+                    }
+                  },
+                  "sin_poliza_vigente": {
+                    "summary": "Placa sin póliza SOAT vigente",
+                    "value": {
+                      "success": false,
+                      "error": {
+                        "code": "ACTIVE_POLICY_NOT_FOUND",
+                        "message": "No existe una póliza SOAT vigente para la placa 'ABC-123'."
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "El documento PDF de la póliza no está disponible para su envío.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                },
+                "example": {
+                  "success": false,
+                  "error": {
+                    "code": "DOCUMENT_NOT_AVAILABLE",
+                    "message": "El documento PDF de la póliza no se encuentra disponible en este momento."
+                  }
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Error interno del servidor.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                },
+                "example": {
+                  "success": false,
+                  "error": {
+                    "code": "INTERNAL_SERVER_ERROR",
+                    "message": "Ocurrió un error inesperado. Por favor intente nuevamente."
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  "components": {
+    "securitySchemes": {
+      "BearerAuth": {
+        "type": "http",
+        "scheme": "bearer",
+        "bearerFormat": "JWT",
+        "description": "Token JWT generado por Google Cloud API Gateway. Incluirlo en el header `Authorization: Bearer <token>`."
+      }
+    },
+    "schemas": {
+      "ResendPolicyRequest": {
+        "type": "object",
+        "required": ["plate", "recipientEmail"],
+        "properties": {
+          "plate": {
+            "type": "string",
+            "description": "Número de placa del vehículo asegurado. Acepta formato con o sin guion.",
+            "pattern": "^[A-Z0-9]{3}-?[0-9]{3}$",
+            "example": "ABC-123",
+            "minLength": 6,
+            "maxLength": 7
+          },
+          "recipientEmail": {
+            "type": "string",
+            "format": "email",
+            "description": "Correo electrónico del destinatario al que se enviará la póliza SOAT.",
+            "example": "cliente@correo.com"
+          }
+        }
+      },
+      "ResendPolicyResponse": {
+        "type": "object",
+        "properties": {
+          "success": {
+            "type": "boolean",
+            "example": true
+          },
+          "message": {
+            "type": "string",
+            "description": "Mensaje descriptivo del resultado de la operación.",
+            "example": "La póliza SOAT fue reenviada exitosamente al correo indicado."
+          },
+          "data": {
+            "$ref": "#/components/schemas/ResendPolicyData"
+          }
+        }
+      },
+      "ResendPolicyData": {
+        "type": "object",
+        "description": "Datos de confirmación del reenvío realizado.",
+        "properties": {
+          "plate": {
+            "type": "string",
+            "description": "Placa del vehículo consultado.",
+            "example": "ABC-123"
+          },
+          "policyNumber": {
+            "type": "string",
+            "description": "Número de la póliza SOAT reenviada.",
+            "example": "SOAT-2024-00123456"
+          },
+          "recipientEmail": {
+            "type": "string",
+            "format": "email",
+            "description": "Correo electrónico al que fue enviada la póliza.",
+            "example": "cliente@correo.com"
+          },
+          "attachmentName": {
+            "type": "string",
+            "description": "Nombre del archivo PDF adjunto enviado en el correo. Formato: SOAT_[PLACA]_[NUM_POLIZA].pdf",
+            "example": "SOAT_ABC-123_SOAT-2024-00123456.pdf"
+          }
+        }
+      },
+      "ErrorResponse": {
+        "type": "object",
+        "properties": {
+          "success": {
+            "type": "boolean",
+            "example": false
+          },
+          "error": {
+            "$ref": "#/components/schemas/ErrorDetail"
+          }
+        }
+      },
+      "ErrorDetail": {
+        "type": "object",
+        "properties": {
+          "code": {
+            "type": "string",
+            "description": "Código de error interno para identificación del tipo de fallo.",
+            "enum": [
+              "VALIDATION_ERROR",
+              "UNAUTHORIZED",
+              "PLATE_NOT_FOUND",
+              "ACTIVE_POLICY_NOT_FOUND",
+              "DOCUMENT_NOT_AVAILABLE",
+              "INTERNAL_SERVER_ERROR"
+            ],
+            "example": "PLATE_NOT_FOUND"
+          },
+          "message": {
+            "type": "string",
+            "description": "Mensaje descriptivo del error.",
+            "example": "No se encontró la placa 'ABC-123' en el sistema."
+          }
+        }
+      }
+    }
+  }
+}
